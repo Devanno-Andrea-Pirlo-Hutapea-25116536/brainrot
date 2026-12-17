@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.db
+*.settings.json
+.env
+AUDIT-*.md
+*.bak*
