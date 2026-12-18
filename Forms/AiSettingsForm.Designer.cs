@@ -159,7 +159,7 @@
             _lblDbPath.Name = "_lblDbPath";
             _lblDbPath.Size = new Size(64, 22);
             _lblDbPath.TabIndex = 11;
-            _lblDbPath.Text = "Path File:";
+            _lblDbPath.Text = "IP Host / Path File:";
             // 
             // _txtDbPath
             // 

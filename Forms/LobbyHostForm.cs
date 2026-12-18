@@ -18,6 +18,7 @@ namespace Brainrot.Forms
         private Label _title;
         private MarqueeStrip _marquee;
         private Label _lblHint;
+        private Label _lblHostIp;
         private string _lastPlayersSig;
         public LobbyHostForm() : this(null) { }
         public LobbyHostForm(Quiz quiz)
@@ -83,6 +84,15 @@ namespace Brainrot.Forms
                 BackColor = Color.Transparent
             };
             Controls.Add(_lblHint);
+            // IP yang diisi player di Pengaturan (mode server lokal).
+            _lblHostIp = new Label
+            {
+                Font = UiTheme.BodyFont(11F, FontStyle.Bold),
+                ForeColor = UiTheme.CyanDeep,
+                BackColor = Color.Transparent
+            };
+            Controls.Add(_lblHostIp);
+            RefreshHostIpLabel();
 
             _gridPlayers.Location = new Point(20, 258);
             _gridPlayers.Size = new Size(504, 340);
@@ -129,6 +139,14 @@ namespace Brainrot.Forms
             _lblCount.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             _lblCount.Location = new Point(_codePanel.Right + StageLayout.S(32, f), StageLayout.S(150, f));
             _lblCount.Size = new Size(StageLayout.S(200, f), StageLayout.S(32, f));
+
+            if (_lblHostIp != null)
+            {
+                _lblHostIp.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                _lblHostIp.Location = new Point(_codePanel.Right + StageLayout.S(32, f), StageLayout.S(186, f));
+                _lblHostIp.Size = new Size(Math.Max(StageLayout.S(200, f),
+                    W - _lblHostIp.Left - m), StageLayout.S(56, f));
+            }
 
             int gridTop = StageLayout.S(258, f);
             int gridH = Math.Min(StageLayout.S(340, f), Math.Max(60, H - gridTop - StageLayout.S(60, f)));
@@ -223,11 +241,25 @@ namespace Brainrot.Forms
             KickSelectedPlayer();
         }
 
-       
+        private void RefreshHostIpLabel()
+        {
+            if (_lblHostIp == null) return;
+            if (!LanServer.IsRunning)
+            {
+                _lblHostIp.Text = "Server lokal belum jalan.\nPlayer belum bisa gabung memakai IP host.";
+                return;
+            }
+            var ips = LanServer.LocalIpAddresses();
+            _lblHostIp.Text = ips.Count > 0
+                ? "IP Host untuk player:\n" + string.Join("  /  ", ips)
+                : "IP Host tidak terdeteksi.\nCek koneksi hotspot/LAN PC ini.";
+        }
+
 
         private void RefreshPlayers()
         {
             if (_quiz == null) return;
+            RefreshHostIpLabel();
             try
             {
                 var players = DatabaseService.GetPlayers(_quiz.QuizId);

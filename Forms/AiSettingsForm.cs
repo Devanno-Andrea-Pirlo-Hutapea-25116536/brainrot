@@ -205,6 +205,10 @@ namespace Brainrot.Forms
             _lblNote.Location = new Point(20, 690);
             _lblNote.Size = new Size(584, 84);
             _lblNote.ForeColor = UiTheme.Muted;
+            _lblNote.Text = "Player: isi IP host saja (contoh 192.168.18.111) untuk mode server lokal — " +
+                "database hanya dibuka PC host, tanpa folder share dan tanpa credentials. " +
+                "Host: isi path file database lokal (contoh C:\\ProgramData\\Brainrot\\Brainrot.db). " +
+                "Path UNC (\\\\IP\\Brainrot\\Brainrot.db) adalah mode lama folder share.";
         }
 
         private void ReplaceField(ref TextBox txt, bool password = false)
@@ -472,6 +476,9 @@ namespace Brainrot.Forms
             try
             {
                 s.Save();
+                // Tujuan koneksi bisa berubah; token sesi lama tidak
+                // berlaku untuk host/mode yang baru.
+                LanClient.ClearSession();
             }
             catch (Exception ex)
             {
@@ -512,7 +519,13 @@ namespace Brainrot.Forms
 
         private void btnTestDb_Click(object sender, EventArgs e)
         {
-            var result = DatabaseService.TestConnection(_txtDbPath.Text.Trim());
+            // Isi IP polos = mode server lokal: yang dites ping server
+            // host, bukan file database. Path file/UNC tetap dites
+            // seperti mode lama.
+            string target = _txtDbPath.Text.Trim();
+            var result = LanClient.TryParseHost(target, out _, out _)
+                ? LanClient.Ping(target)
+                : DatabaseService.TestConnection(target);
             _lblDbTestStatus.Text = result.Ok ? "Tes koneksi: BERHASIL" : "Tes koneksi: GAGAL";
             _lblDbTestStatus.ForeColor = result.Ok ? UiTheme.Success : UiTheme.Curtain;
             MessageBox.Show(result.Message, "Tes Koneksi Database",

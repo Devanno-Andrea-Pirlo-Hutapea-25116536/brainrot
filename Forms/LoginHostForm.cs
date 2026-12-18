@@ -200,6 +200,16 @@ namespace Brainrot.Forms
                 ShellForm.Current.HostAuthenticated = true;
                 ShellForm.Current.SetRole(AppRole.Host);
                 ShellForm.Current.NavigateRoot(new HostDashboardForm());
+                // Server lokal dinyalakan sesudah host login; player
+                // gabung memakai IP host ini, tanpa folder share.
+                // Berhenti saat logout (ShellForm.ResetToRoleSelect)
+                // atau aplikasi ditutup.
+                string serverError = LanServer.Start();
+                if (serverError != null)
+                {
+                    MessageBox.Show(serverError, "Server Lokal",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
             else
             {

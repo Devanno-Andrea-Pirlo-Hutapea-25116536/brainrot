@@ -170,6 +170,7 @@ namespace Brainrot.Forms
         private void ShellForm_FormClosing(object sender, FormClosingEventArgs e)
         {
             _appClosing = true;
+            LanServer.Stop();
         }
 
         public void Navigate(Form screen)
@@ -375,6 +376,10 @@ namespace Brainrot.Forms
 
         public void ResetToRoleSelect()
         {
+            // Logout / kembali ke Pilih Peran: server lokal berhenti,
+            // token player dicabut.
+            LanServer.Stop();
+            LanClient.ClearSession();
             while (_stack.Count > SessionBaseIndex) PopTop();
             Role = AppRole.None;
             HostAuthenticated = false;

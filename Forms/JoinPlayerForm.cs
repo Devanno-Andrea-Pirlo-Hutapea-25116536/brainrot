@@ -179,6 +179,14 @@ namespace Brainrot.Forms
                 MessageBox.Show("Nickname wajib diisi.", "Join", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            // Isi IP host di Pengaturan = mode server lokal: gabung
+            // lewat server PC host, file database tidak dibuka sama
+            // sekali dari PC player.
+            if (LanClient.IsServerMode)
+            {
+                JoinViaServer(code, nickname);
+                return;
+            }
             try
             {
                 var quiz = DatabaseService.GetQuizByLobbyCode(code);
@@ -244,6 +252,67 @@ namespace Brainrot.Forms
                 ShowJoinError(ex);
             }
         }
+
+        private void JoinViaServer(string code, string nickname)
+        {
+            try
+            {
+                Quiz quiz;
+                Player player;
+                try
+                {
+                    (quiz, player) = LanClient.Join(code, nickname, false);
+                }
+                catch (LanException ex) when (ex.Code == "nickname_exists")
+                {
+                    // Sama seperti mode lama: tanya dulu sebelum
+                    // melanjutkan player lama dengan skor sebelumnya.
+                    if (MessageBox.Show(
+                        "Nickname '" + nickname + "' sudah ada di quiz ini.\n\n" +
+                        "Lanjutkan sebagai player itu dengan skor dan jawaban sebelumnya?",
+                        "Gabung Kembali",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question) != DialogResult.Yes)
+                        return;
+                    (quiz, player) = LanClient.Join(code, nickname, true);
+                }
+                if (quiz == null || player == null)
+                {
+                    MessageBox.Show("Gagal bergabung: data player tidak terbentuk. Coba lagi.",
+                        "Join", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (ShellForm.Current == null)
+                {
+                    MessageBox.Show("Gagal bergabung: jendela utama tidak aktif. Buka ulang aplikasi.",
+                        "Join", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                try
+                {
+                    ShellForm.Current.Navigate(new PlayerGameForm(quiz, player));
+                }
+                catch (Exception navEx)
+                {
+                    ErrorLog.Write("Join.Navigate", navEx);
+                    ShowJoinError(navEx);
+                }
+            }
+            catch (LanException ex)
+            {
+                ErrorLog.Write("Join.Server", ex);
+                MessageBoxIcon icon = ex.Code == "lobby_not_open"
+                    ? MessageBoxIcon.Information
+                    : MessageBoxIcon.Warning;
+                MessageBox.Show(ex.Message, "Join", MessageBoxButtons.OK, icon);
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.Write("Join.Server", ex);
+                ShowJoinError(ex);
+            }
+        }
+
 
         private static void ShowJoinError(Exception ex)
         {

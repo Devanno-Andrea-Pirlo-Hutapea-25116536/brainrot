@@ -38,13 +38,23 @@ namespace Brainrot.Forms
         private bool _kicked = false;
         private bool _recapShown = false;
         private bool _sessionFinished = false;
+        // Mode server lokal: soal datang satu per satu dari PC host
+        // tanpa kunci; _sequence hanya dipakai mode SQLite lama.
+        private readonly bool _serverMode;
+        private int _totalQuestions;
+        private int _answeredCount;
         public PlayerGameForm() : this(null, null) { }
         public PlayerGameForm(Quiz quiz, Player player)
         {
             _quizId = quiz != null ? quiz.QuizId : 0;
             _playerId = player != null ? player.PlayerId : 0;
             _nickname = player != null ? player.Nickname : "";
+            _serverMode = LanClient.IsServerMode && LanClient.HasSession;
+            _totalQuestions = quiz != null ? quiz.QuestionCount : 0;
             InitializeComponent();
+            // Polling ke server lokal ringan (satu request kecil),
+            // jadi boleh lebih rapat daripada polling file share.
+            if (_serverMode) _pollTimer.Interval = 200;
             Text = "Player: " + _nickname + " — " + (quiz != null ? quiz.Title : "");
             _btnOptions = new Button[] { _btnOptionA, _btnOptionB, _btnOptionC, _btnOptionD };
             UiTheme.Primary(_btnNext);
@@ -318,7 +328,31 @@ namespace Brainrot.Forms
         {
             try
             {
-                var quiz = DatabaseService.GetQuizById(_quizId);
+                Quiz quiz;
+                bool playerExists;
+                if (_serverMode)
+                {
+                    // Satu request state menggantikan dua query polling
+                    // lama; quiz null = dihapus host, player null = kick.
+                    try
+                    {
+                        var state = LanClient.GetState();
+                        quiz = state.Quiz;
+                        playerExists = state.Player != null;
+                        if (state.QuestionCount > 0) _totalQuestions = state.QuestionCount;
+                    }
+                    catch (LanException ex) when (ex.Code == "token_invalid")
+                    {
+                        ShowSessionInvalid();
+                        return;
+                    }
+                }
+                else
+                {
+                    quiz = DatabaseService.GetQuizById(_quizId);
+                    playerExists = quiz == null
+                        || DatabaseService.GetPlayerById(_playerId) != null;
+                }
                 if (quiz == null)
                 {
                     _kicked = true;
@@ -335,7 +369,7 @@ namespace Brainrot.Forms
                     return;
                 }
 
-                if (!_kicked && DatabaseService.GetPlayerById(_playerId) == null)
+                if (!_kicked && !playerExists)
                 {
                     _kicked = true;
                     _inWaiting = false;
@@ -398,6 +432,33 @@ namespace Brainrot.Forms
             catch (Exception ex) { ErrorLog.Write("PlayerGameForm.Poll", ex); }
         }
 
+        // Token tidak dikenal server: server host restart, host logout,
+        // atau nickname ini gabung lagi dari PC lain (token lama dicabut).
+        private void ShowSessionInvalid()
+        {
+            if (_kicked) return;
+            _kicked = true;
+            _inWaiting = false;
+            _pollTimer.Stop();
+            _uiTimer.Stop();
+            _totalWatch.Stop();
+            LockOptions();
+            ShowExitButton();
+            _lblStatus.Text = "Sesi player tidak berlaku lagi.";
+            SetFeedbackVisible(true);
+            _lblFeedback.ForeColor = UiTheme.Curtain;
+            _lblFeedback.Text = "Server host tidak mengenali sesi ini (host restart/logout, " +
+                "atau nickname ini gabung dari PC lain). Kembali ke menu lalu gabung ulang " +
+                "memakai kode lobby.";
+        }
+
+        private bool HasMoreQuestions()
+        {
+            if (_serverMode) return _answeredCount < _totalQuestions;
+            return FindNextUnanswered(_currentIdx + 1) >= 0;
+        }
+
+
         private void SetFeedbackVisible(bool visible)
         {
             if (_pnlFeedback.Visible == visible) return;
@@ -419,8 +480,10 @@ namespace Brainrot.Forms
             _progress.Fraction = 0f;
             if (_segProgress != null)
             {
-                var qs = DatabaseService.GetQuestions(_quizId);
-                _segProgress.SegmentCount = Math.Max(1, qs.Count);
+                int total = _serverMode
+                ? _totalQuestions
+                : DatabaseService.GetQuestions(_quizId).Count;
+                _segProgress.SegmentCount = Math.Max(1, total);
                 _segProgress.FilledCount = 0;
                 _segProgress.CurrentIndex = -1;
             }
@@ -432,10 +495,10 @@ namespace Brainrot.Forms
         private void RestoreRunView()
         {
             if (_currentQuestion == null) { StartRun(); return; }
-            if (!_answeredCurrent) { DisplayQuestion(_currentIdx); return; }
+            if (!_answeredCurrent) { DisplayQuestion(_currentQuestion, _currentIdx); return; }
             foreach (var b in _btnOptions) if (b != null) b.Visible = true;
             SetFeedbackVisible(true);
-            _btnNext.Text = FindNextUnanswered(_currentIdx + 1) >= 0 ? "Soal Berikutnya" : "Selesai";
+            _btnNext.Text = HasMoreQuestions() ? "Soal Berikutnya" : "Selesai";
             _btnNext.Visible = true;
             LayoutPlayArea();
         }
@@ -443,7 +506,10 @@ namespace Brainrot.Forms
         private void RefreshBoard()
         {
             _gridBoard.Rows.Clear();
-            foreach (var row in DatabaseService.GetLeaderboard(_quizId))
+            var rows = _serverMode
+            ? LanClient.GetLeaderboard()
+            : DatabaseService.GetLeaderboard(_quizId);
+            foreach (var row in rows)
                 _gridBoard.Rows.Add(row.Nickname, row.TotalScore, row.CorrectCount + "/" + row.AnsweredCount);
 
             _gridBoard.CurrentCell = null;
@@ -453,6 +519,28 @@ namespace Brainrot.Forms
 
         private void StartRun()
         {
+            if (_serverMode)
+            {
+                // Soal diminta satu per satu ke server; cap waktu
+                // sajian dicatat server saat soal ini dikirim.
+                var next = LanClient.GetNextQuestion();
+                _totalQuestions = next.Total;
+                _answeredCount = next.AnsweredCount;
+                if (next.Total == 0)
+                {
+                    _lblStatus.Text = "Quiz belum punya soal.";
+                    return;
+                }
+                _runStarted = true;
+                if (next.Question == null)
+                {
+                    CompleteRun(false);
+                    return;
+                }
+                DisplayQuestion(next.Question, next.Index);
+                return;
+            }
+
             var questions = DatabaseService.GetQuestions(_quizId);
             if (questions.Count == 0)
             {
@@ -461,6 +549,8 @@ namespace Brainrot.Forms
             }
             _sequence = QuestionShuffler.Shuffle(questions, _quizId, _playerId);
             _answeredIds = new HashSet<int>(DatabaseService.GetAnsweredQuestionIds(_playerId));
+            _totalQuestions = _sequence.Count;
+            _answeredCount = _answeredIds.Count;
             _runStarted = true;
 
             int idx = FindNextUnanswered(0);
@@ -470,7 +560,7 @@ namespace Brainrot.Forms
                 CompleteRun(false);
                 return;
             }
-            DisplayQuestion(idx);
+            DisplayQuestion(_sequence[idx], idx);
         }
 
         private int FindNextUnanswered(int fromIdx)
@@ -527,14 +617,14 @@ namespace Brainrot.Forms
             SendMessage(_rtbQuestion.Handle, 0x0447, (IntPtr)4, ref pf); // EM_SETPARAFORMAT, SCF_ALL
         }
 
-        private void DisplayQuestion(int idx)
+        private void DisplayQuestion(Question q, int idx)
         {
-            var q = _sequence[idx];
+            
             _currentIdx = idx;
             _currentQuestion = q;
             _answeredCurrent = false;
 
-            _lblQuestionInfo.Text = "SOAL " + (idx + 1) + "/" + _sequence.Count;
+            _lblQuestionInfo.Text = "SOAL " + (idx + 1) + "/" + _totalQuestions;
             _lblStatus.Text = q.Points.ToString("N0") + " poin • " + q.TimeLimitSec + " dtk";
             SetQuestionText(q.QuestionText);
             string[] opts = { q.OptionA, q.OptionB, q.OptionC, q.OptionD };
@@ -560,10 +650,10 @@ namespace Brainrot.Forms
             FitOptionFonts();
 
             _progress.Fraction = 1f;
-            if (_segProgress != null && _sequence != null)
+            if (_segProgress != null && _totalQuestions > 0)
             {
-                _segProgress.SegmentCount = _sequence.Count;
-                _segProgress.FilledCount = _answeredIds.Count;
+                _segProgress.SegmentCount = _totalQuestions;
+                _segProgress.FilledCount = _answeredCount;
                 _segProgress.CurrentIndex = idx;
             }
             _lblPerQuestionTime.Text = "Waktu soal ini: 0 dtk (batas " + q.TimeLimitSec + " dtk)";
@@ -619,10 +709,29 @@ namespace Brainrot.Forms
 
             try
             {
-                var me = DatabaseService.GetPlayerById(_playerId);
-                if (me == null) { Poll(); return; }
-                var result = DatabaseService.SubmitAnswer(me, _currentQuestion, selected, elapsed);
+                AnswerResult result;
+                string explanation;
+                int responseMs;
+                if (_serverMode)
+                {
+                    // Skor/streak dihitung server dari cap waktu soal
+                    // disajikan; kunci dan penjelasan baru datang di
+                    // respons ini, sesudah menjawab.
+                    var submitted = LanClient.SubmitAnswer(_currentQuestion.QuestionId, selected);
+                    result = submitted.Result;
+                    explanation = submitted.Explanation;
+                    responseMs = submitted.ResponseMs;
+                }
+                else
+                {
+                    var me = DatabaseService.GetPlayerById(_playerId);
+                    if (me == null) { Poll(); return; }
+                    result = DatabaseService.SubmitAnswer(me, _currentQuestion, selected, elapsed);
+                    explanation = _currentQuestion.Explanation;
+                    responseMs = elapsed;
+                }
                 _answeredIds.Add(_currentQuestion.QuestionId);
+                _answeredCount++;
 
                 int correctIdx = "ABCD".IndexOf(result.CorrectOption[0]);
                 int selectedIdx = "ABCD".IndexOf(selected[0]);
@@ -649,40 +758,58 @@ namespace Brainrot.Forms
                 {
                     _lblFeedback.ForeColor = UiTheme.Success;
                     _lblFeedback.Text = "BENAR! +" + result.PointsEarned + " poin" +
-                        (result.CurrentStreak >= 3 ? "  (streak " + result.CurrentStreak + (elapsed <= _currentQuestion.TimeLimitSec * 1000 ? " — termasuk bonus streak!)" : ")") : "") +
-                        "\n" + (string.IsNullOrEmpty(_currentQuestion.Explanation) ? "" : "Penjelasan: " + _currentQuestion.Explanation);
+                        (result.CurrentStreak >= 3 ? "  (streak " + result.CurrentStreak + (responseMs <= _currentQuestion.TimeLimitSec * 1000 ? " — termasuk bonus streak!)" : ")") : "") +
+                            "\n" + (string.IsNullOrEmpty(explanation) ? "" : "Penjelasan: " + explanation);
                 }
                 else
                 {
                     _lblFeedback.ForeColor = UiTheme.Curtain;
                     _lblFeedback.Text = "Salah. Jawaban benar: " + result.CorrectOption +
-                        "\n" + (string.IsNullOrEmpty(_currentQuestion.Explanation) ? "" : "Penjelasan: " + _currentQuestion.Explanation);
+                        "\n" + (string.IsNullOrEmpty(explanation) ? "" : "Penjelasan: " + explanation);
                 }
 
-                _btnNext.Text = FindNextUnanswered(_currentIdx + 1) >= 0 ? "Soal Berikutnya" : "Selesai";
+                _btnNext.Text = HasMoreQuestions() ? "Soal Berikutnya" : "Selesai";
                 _btnNext.Visible = true;
             }
             catch (Exception ex)
             {
-                bool alreadySaved = false;
-                try
+                // Kick / quiz dihapus / token dicabut: biar Poll yang
+                // menampilkan keadaan akhirnya.
+                if (ex is LanException lanEx
+                    && (lanEx.Code == "kicked" || lanEx.Code == "quiz_gone"
+                        || lanEx.Code == "token_invalid"))
                 {
-                    alreadySaved = DatabaseService
-                        .GetAnsweredQuestionIds(_playerId)
-                        .Contains(_currentQuestion.QuestionId);
+                    Poll();
+                    return;
                 }
-                catch
+                bool alreadySaved = false;
+                if (_serverMode)
                 {
-                    // Database masih bermasalah; perlakukan sebagai belum tersimpan.
+                    alreadySaved = ex is LanException savedEx
+                        && savedEx.Code == "already_answered";
+                }
+                else
+                {
+                    try
+                    {
+                        alreadySaved = DatabaseService
+                            .GetAnsweredQuestionIds(_playerId)
+                            .Contains(_currentQuestion.QuestionId);
+                    }
+                    catch
+                    {
+                        // Database masih bermasalah; perlakukan sebagai belum tersimpan.
+                    }
                 }
 
                 _lblFeedback.ForeColor = UiTheme.Curtain;
 
                 if (alreadySaved)
                 {
-                    _answeredIds.Add(_currentQuestion.QuestionId);
+                    if (_answeredIds.Add(_currentQuestion.QuestionId))
+                        _answeredCount++;
                     _lblFeedback.Text = "Jawaban sudah tersimpan. Lanjut ke soal berikutnya.";
-                    _btnNext.Text = FindNextUnanswered(_currentIdx + 1) >= 0
+                    _btnNext.Text = HasMoreQuestions()
                         ? "Soal Berikutnya"
                         : "Selesai";
                     _btnNext.Visible = true;
@@ -703,18 +830,51 @@ namespace Brainrot.Forms
         private void NextClicked()
         {
             _btnNext.Visible = false;
-            RefreshBoard();
+            // Leaderboard hanya refresh di sini, sama seperti aturan
+            // lama (AUD-027), di kedua mode.
+            try
+            {
+                RefreshBoard();
+            }
+            catch (Exception ex) { ErrorLog.Write("PlayerGameForm.RefreshBoard", ex); }
+            if (_serverMode)
+            {
+                try
+                {
+                    var next = LanClient.GetNextQuestion();
+                    _totalQuestions = next.Total;
+                    _answeredCount = next.AnsweredCount;
+                    if (next.Question != null) DisplayQuestion(next.Question, next.Index);
+                    else CompleteRun(true);
+                }
+                catch (LanException ex) when (ex.Code == "kicked"
+                    || ex.Code == "quiz_gone" || ex.Code == "token_invalid")
+                {
+                    Poll();
+                }
+                catch (Exception ex)
+                {
+                    ErrorLog.Write("PlayerGameForm.NextClicked", ex);
+                    _lblFeedback.ForeColor = UiTheme.Curtain;
+                    _lblFeedback.Text = "Gagal memuat soal berikutnya: " + ex.Message +
+                        "\nKlik Soal Berikutnya untuk mencoba lagi.";
+                    _btnNext.Text = "Soal Berikutnya";
+                    _btnNext.Visible = true;
+                    SetFeedbackVisible(true);
+                }
+                return;
+            }
             int idx = FindNextUnanswered(_currentIdx + 1);
-            if (idx >= 0) DisplayQuestion(idx);
+            if (idx >= 0) DisplayQuestion(_sequence[idx], idx);
             else CompleteRun(true);
         }
 
         private void CompleteRun(bool recordTime)
         {
             _runCompleted = true;
-            if (_segProgress != null && _sequence != null)
+            if(_segProgress != null && _totalQuestions > 0)
             {
-                _segProgress.FilledCount = _sequence.Count;
+                _segProgress.FilledCount = _totalQuestions;
                 _segProgress.CurrentIndex = -1;
             }
             if (recordTime && _totalStarted)
@@ -728,8 +888,18 @@ namespace Brainrot.Forms
 
             SetFeedbackVisible(true);
 
-            var me = DatabaseService.GetPlayerById(_playerId);
-            var board = DatabaseService.GetLeaderboard(_quizId);
+            Player me;
+            List<LeaderboardRow> board;
+            if (_serverMode)
+            {
+                me = LanClient.GetState().Player;
+                board = LanClient.GetLeaderboard();
+            }
+            else
+            {
+                me = DatabaseService.GetPlayerById(_playerId);
+                board = DatabaseService.GetLeaderboard(_quizId);
+            }
             LeaderboardRow mine = null;
             foreach (var row in board) if (row.Nickname == _nickname) { mine = row; break; }
 
@@ -758,14 +928,25 @@ namespace Brainrot.Forms
         private void ShowRecap()
         {
             _recapShown = true;
-            var board = DatabaseService.GetLeaderboard(_quizId);
+            List<LeaderboardRow> board;
+            Player player;
+            if (_serverMode)
+            {
+                board = LanClient.GetLeaderboard();
+                player = LanClient.GetState().Player;
+            }
+            else
+            {
+                board = DatabaseService.GetLeaderboard(_quizId);
+                player = DatabaseService.GetPlayerById(_playerId);
+            }
             int rank = -1;
             LeaderboardRow me = null;
             for (int i = 0; i < board.Count; i++)
             {
                 if (board[i].Nickname == _nickname) { rank = i + 1; me = board[i]; break; }
             }
-            var player = DatabaseService.GetPlayerById(_playerId);
+
             if (me == null || player == null) return;
             double acc = me.AnsweredCount > 0 ? Math.Round(me.CorrectCount * 100.0 / me.AnsweredCount, 1) : 0;
             _lblRecap.Text = "REKAP PRIBADI\n" +
