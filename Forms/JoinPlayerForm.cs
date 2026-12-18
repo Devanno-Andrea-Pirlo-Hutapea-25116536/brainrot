@@ -304,7 +304,16 @@ namespace Brainrot.Forms
                 MessageBoxIcon icon = ex.Code == "lobby_not_open"
                     ? MessageBoxIcon.Information
                     : MessageBoxIcon.Warning;
-                MessageBox.Show(ex.Message, "Join", MessageBoxButtons.OK, icon);
+                string message = ex.Message;
+                if (ex.Code == "timeout" || ex.Code == "connect_failed" || ex.Code == "io_error")
+                {
+                    message += "\n\nPeriksa: aplikasi Brainrot di PC host sudah login sebagai Host, " +
+                        "IP benar, satu jaringan/hotspot yang sama, dan firewall host mengizinkan " +
+                        "Brainrot (Private). Di PC host, profil jaringan hotspot harus Private " +
+                        "(Settings > Network & internet > Wi-Fi > nama jaringan > Network profile type), " +
+                        "atau izinkan Brainrot di Public lewat Windows Defender Firewall > Allow an app.";
+                }
+                MessageBox.Show(message, "Join", MessageBoxButtons.OK, icon);
             }
             catch (Exception ex)
             {

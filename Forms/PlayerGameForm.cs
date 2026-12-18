@@ -43,6 +43,8 @@ namespace Brainrot.Forms
         private readonly bool _serverMode;
         private int _totalQuestions;
         private int _answeredCount;
+        private bool _hostOffline;
+        private string _statusBeforeOffline;
         public PlayerGameForm() : this(null, null) { }
         public PlayerGameForm(Quiz quiz, Player player)
         {
@@ -337,6 +339,12 @@ namespace Brainrot.Forms
                     try
                     {
                         var state = LanClient.GetState();
+                        if (_pollTimer.Interval != 200) _pollTimer.Interval = 200;
+                        if (_hostOffline)
+                        {
+                            _hostOffline = false;
+                            _lblStatus.Text = _statusBeforeOffline;
+                        }
                         quiz = state.Quiz;
                         playerExists = state.Player != null;
                         if (state.QuestionCount > 0) _totalQuestions = state.QuestionCount;
@@ -344,6 +352,21 @@ namespace Brainrot.Forms
                     catch (LanException ex) when (ex.Code == "token_invalid")
                     {
                         ShowSessionInvalid();
+                        return;
+                    }
+                    catch (LanException ex)
+                    {
+                        // Host mati/lambat: beri tahu player dan
+                        // perlambat polling supaya UI tidak tersendat
+                        // menunggu timeout tiap 200 ms.
+                        ErrorLog.Write("PlayerGameForm.Poll.Server", ex);
+                        if (!_hostOffline)
+                        {
+                            _statusBeforeOffline = _lblStatus.Text;
+                            _hostOffline = true;
+                        }
+                        _lblStatus.Text = "Tidak tersambung ke host, mencoba lagi...";
+                        _pollTimer.Interval = 1500;
                         return;
                     }
                 }

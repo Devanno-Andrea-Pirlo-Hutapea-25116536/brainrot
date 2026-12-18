@@ -92,6 +92,12 @@ namespace Brainrot.Services
                 catch (Exception ex)
                 {
                     ErrorLog.Write("LanServer.Start.Initialize", ex);
+                    if (DatabaseService.IsNetworkMode)
+                        return "Path database host masih UNC (mode folder share lama) dan " +
+                               "folder share itu tidak bisa dibuka. Untuk server lokal isi " +
+                               "path lokal C:\\ProgramData\\Brainrot\\Brainrot.db di Pengaturan " +
+                               "PC host, lalu logout dan login lagi. Jangan menghidupkan lagi " +
+                               "folder share. Server lokal tidak dinyalakan.";
                     return "Database host belum bisa dibuka (" + ex.Message + "), " +
                            "server lokal tidak dinyalakan.";
                 }
@@ -115,6 +121,12 @@ namespace Brainrot.Services
                     Name = "BrainrotLanServer"
                 };
                 _acceptThread.Start();
+                if (DatabaseService.IsNetworkMode)
+                    return "Peringatan: path database host masih UNC (mode folder share lama). " +
+                           "Server lokal tetap dinyalakan, tetapi data player masih diproses " +
+                           "lewat folder share. Untuk server lokal yang benar, isi path lokal " +
+                           "C:\\ProgramData\\Brainrot\\Brainrot.db di Pengaturan PC host, " +
+                           "lalu logout dan login lagi.";
                 return null;
             }
         }

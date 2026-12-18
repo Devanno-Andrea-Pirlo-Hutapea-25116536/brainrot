@@ -107,7 +107,10 @@ namespace Brainrot.Services
             {
                 return (false, "Koneksi GAGAL — Mode Server Lokal (" + host + ":" + port + ").\n" +
                     ex.Message + "\nPeriksa: aplikasi Brainrot di PC host sudah login sebagai Host, " +
-                    "IP benar, satu jaringan/hotspot yang sama, dan firewall host mengizinkan Brainrot (Private).");
+                    "IP benar, satu jaringan/hotspot yang sama, dan firewall host mengizinkan Brainrot (Private). " +
+                    "Di PC host, profil jaringan hotspot harus Private (Settings > Network & internet > " +
+                    "Wi-Fi > nama jaringan > Network profile type), atau izinkan Brainrot di Public lewat " +
+                    "Windows Defender Firewall > Allow an app.");
             }
         }
 
